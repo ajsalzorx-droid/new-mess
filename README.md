@@ -6,9 +6,9 @@ Mobile-first cloud kitchen storefront for Business Bay, Dubai. This dependency-f
 
 - Node.js 18 or newer
 - `npm start` then open http://localhost:3000
-- Open the kitchen console at http://localhost:3000/admin
+- Open the no-password kitchen console at http://localhost:3000/admin (local development only)
 
-Copy `.env.example` to `.env` and set a private `ADMIN_KEY` before starting the server. The local `.env` is ignored by Git. The console stores the key only for the current browser tab session. Admin routes require the key in the `X-Admin-Key` header.
+The local MVP opens the admin console without a password. The server listens on `127.0.0.1`; do not expose this development console to a public network.
 
 ## Orders
 
@@ -24,6 +24,6 @@ Real-time updates use short polling in this MVP; move to WebSockets or a managed
 
 ## Demo limitations
 
-Menu items and orders are demo data. The meal planner stores selections in browser local storage and shows an indicative price; it is not yet a server-backed subscription or billing system. No online payment is collected. Before accepting real customer orders, replace the local JSON store with MongoDB transactions, add account-based role authorization, implement payment/webhook integration, validate delivery addresses and zones, and add monitoring, backups, rate limiting and production secret management. The admin key is a simple local MVP gate, not a full staff identity system.
+Menu items and orders are demo data. The meal planner stores selections in browser local storage and shows an indicative price; it is not yet a server-backed subscription or billing system. No online payment is collected. Before accepting real customer orders, replace the local JSON store with MongoDB transactions, add account-based role authorization, implement payment/webhook integration, validate delivery addresses and zones, and add monitoring, backups, rate limiting and production secret management. The admin panel has no sign-in in this local MVP and must not be exposed publicly without adding authentication and role authorization.
 
 PWA app shell files are included. Installability requires a secure origin (HTTPS or localhost).

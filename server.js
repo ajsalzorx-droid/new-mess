@@ -4,7 +4,6 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const root = path.join(__dirname, 'public');
 const ordersFile = path.join(__dirname, 'data', 'orders.json');
-try { for (const line of fs.readFileSync(path.join(__dirname, '.env'), 'utf8').split(/\r?\n/)) { const match = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/); if (match && process.env[match[1]] === undefined) process.env[match[1]] = match[2].replace(/^(['"])(.*)\1$/, '$2'); } } catch { /* .env is optional; use the process environment in deployment. */ }
 const menu = [
   { id: 1, name: 'Miso salmon bowl', brand: 'Green Table', category: 'Balanced', price: 2600, desc: 'Ginger rice · greens · sesame', image: 'photo-1512621776951-a57141f2eefd' },
   { id: 2, name: 'Smash burger', brand: 'Stack House', category: 'Comfort', price: 3400, desc: 'Double patty · cheddar · house sauce', image: 'photo-1568901346375-23c9450c58cd' },
@@ -18,17 +17,14 @@ const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=
 function json(res, status, payload) { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(payload)); }
 function readOrders() { try { return JSON.parse(fs.readFileSync(ordersFile, 'utf8')); } catch { return []; } }
 function saveOrders(orders) { fs.mkdirSync(path.dirname(ordersFile), { recursive: true }); fs.writeFileSync(ordersFile, JSON.stringify(orders, null, 2)); }
-function adminAuthorized(req) { const expected = process.env.ADMIN_KEY || ''; const provided = req.headers['x-admin-key'] || ''; if (!expected || typeof provided !== 'string') return false; const a = Buffer.from(expected), b = Buffer.from(provided); return a.length === b.length && crypto.timingSafeEqual(a, b); }
 function readBody(req) { return new Promise((resolve, reject) => { let body = ''; req.on('data', chunk => { body += chunk; if (body.length > 100_000) reject(new Error('Request too large.')); }); req.on('end', () => { try { resolve(JSON.parse(body || '{}')); } catch { reject(new Error('Invalid JSON request.')); } }); req.on('error', reject); }); }
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname.startsWith('/api/')) {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Methods': 'GET,POST,PATCH,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, X-Admin-Key' }); return res.end(); }
+
+    if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Methods': 'GET,POST,PATCH,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type' }); return res.end(); }
     if (url.pathname === '/api/menu' && req.method === 'GET') return json(res, 200, menu);
     if (url.pathname.startsWith('/api/admin/')) {
-      if (!process.env.ADMIN_KEY) return json(res, 503, { error: 'Admin access is not configured. Set ADMIN_KEY and restart the server.' });
-      if (!adminAuthorized(req)) return json(res, 401, { error: 'Admin key is incorrect.' });
       if (url.pathname === '/api/admin/orders' && req.method === 'GET') return json(res, 200, { orders: readOrders(), statuses: orderStatuses });
       const adminOrderMatch = url.pathname.match(/^\/api\/admin\/orders\/([A-Za-z0-9-]+)$/);
       if (adminOrderMatch && req.method === 'PATCH') {
