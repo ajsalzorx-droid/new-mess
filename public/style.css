@@ -10,3 +10,7 @@
 .tracking-progress{padding:14px;text-align:left;background:#eef0e7;margin:16px 0}.tracking-progress b,.tracking-progress span,.tracking-progress small{display:block}.tracking-progress b{font-size:11px}.tracking-progress span{font-size:10px;color:#78865a;margin-top:6px}.tracking-progress small{font-size:9px;color:#888;margin-top:10px}.order-success .button{justify-content:center}
 
 #meals,#how,#brands,#meal-plan,#how-it-works,#faq{scroll-margin-top:100px}
+
+/* Soft editorial scroll reveal */
+.scroll-reveal{opacity:0;transform:translate3d(0,22px,0);transition:opacity .65s cubic-bezier(.2,.7,.2,1) var(--reveal-delay,0ms),transform .65s cubic-bezier(.2,.7,.2,1) var(--reveal-delay,0ms);will-change:opacity,transform}.scroll-reveal.is-visible{opacity:1;transform:translate3d(0,0,0);will-change:auto}.food-card.scroll-reveal{transform:translate3d(0,16px,0)}
+@media(prefers-reduced-motion:reduce){.scroll-reveal,.food-card.scroll-reveal{opacity:1;transform:none;transition:none;will-change:auto}html{scroll-behavior:auto}}
