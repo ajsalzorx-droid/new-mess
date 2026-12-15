@@ -16,9 +16,10 @@ The admin console has no sign-in and the local server binds to `127.0.0.1`. Keep
 - `POST /api/order` — validate and persist an order; body includes `items` and required `customer` fields (`name`, `phone`, `building`, `unit`, `area`)
 - `GET /api/orders/:id` — tracking state and limited delivery details
 - `GET /api/admin/orders` — local admin order queue
+- `GET /api/admin/events` — server-sent events for newly created and updated orders
 - `PATCH /api/admin/orders/:id` — set order status; body `{ "status": "Preparing your food" }`
 
-Order files are written to `data/orders.json`. The admin queue polls every eight seconds. Customer tracking polls every six seconds. Rider GPS is not simulated.
+Order files are written to `data/orders.json`. The admin queue receives server-pushed events immediately and polls as a fallback. Customer tracking polls every six seconds. Rider GPS is not simulated.
 
 ## Meal plan API
 

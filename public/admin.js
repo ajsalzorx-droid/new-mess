@@ -7,3 +7,6 @@ function renderOrders(nextOrders,nextStatuses){orders=nextOrders;statuses=nextSt
 queue.addEventListener('change',async e=>{const select=e.target.closest('[data-order]');if(!select)return;const old=orders.find(o=>o.id===select.dataset.order)?.status;select.disabled=true;try{await api(`/api/admin/orders/${encodeURIComponent(select.dataset.order)}`,{method:'PATCH',body:JSON.stringify({status:select.value})});toast('Order status updated');await loadOrders()}catch(error){toast(error.message);select.value=old||select.value}finally{select.disabled=false}});
 document.querySelector('#refresh').addEventListener('click',loadOrders);document.querySelectorAll('.filter').forEach(button=>button.addEventListener('click',()=>{document.querySelector('.filter.active').classList.remove('active');button.classList.add('active');activeFilter=button.dataset.filter;renderOrders(orders,statuses)}));
 loadOrders();setInterval(loadOrders,8000);
+const adminEvents=new EventSource('/api/admin/events');
+adminEvents.addEventListener('order-created',event=>{activeFilter='open';document.querySelectorAll('.filter').forEach(button=>button.classList.toggle('active',button.dataset.filter==='open'));const message=JSON.parse(event.data);toast(`New order ${message.orderId} received`);loadOrders()});
+adminEvents.addEventListener('order-updated',()=>loadOrders());

@@ -16,6 +16,7 @@ const menu = [
 ];
 const orderStatuses = ['Order placed', 'Order confirmed', 'Preparing your food', 'Ready for dispatch', 'Out for delivery', 'Delivered', 'Cancelled'];
 const mealPrices = { breakfast: 1200, lunch: 1500, dinner: 1800 };
+const adminEventClients = new Set();
 const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8' };
 function json(res, status, payload) { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(payload)); }
 function readOrders() { try { return JSON.parse(fs.readFileSync(ordersFile, 'utf8')); } catch { return []; } }
@@ -25,10 +26,19 @@ function writeJson(file, value) { fs.mkdirSync(path.dirname(file), { recursive: 
 function currentDubaiDate() { return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dubai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()); }
 function addDays(dateKey, count) { const d = new Date(`${dateKey}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + count); return d.toISOString().slice(0, 10); }
 function isMealCutoffPassed(dateKey) { const [year, month, day] = dateKey.split('-').map(Number); const cutoffUtc = Date.UTC(year, month - 1, day - 1, 18, 0); return Date.now() >= cutoffUtc; }
+function notifyAdmin(event, orderId) { const payload = `event: ${event}\ndata: ${JSON.stringify({ orderId })}\n\n`; for (const client of adminEventClients) client.write(payload); }
 function readBody(req) { return new Promise((resolve, reject) => { let body = ''; req.on('data', chunk => { body += chunk; if (body.length > 100_000) reject(new Error('Request too large.')); }); req.on('end', () => { try { resolve(JSON.parse(body || '{}')); } catch { reject(new Error('Invalid JSON request.')); } }); req.on('error', reject); }); }
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname.startsWith('/api/')) {
+
+    if (url.pathname === '/api/admin/events' && req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', 'Connection': 'keep-alive', 'X-Accel-Buffering': 'no' });
+      res.write(': admin event stream connected\n\n'); adminEventClients.add(res);
+      const heartbeat = setInterval(() => res.write(': heartbeat\n\n'), 20000);
+      req.on('close', () => { clearInterval(heartbeat); adminEventClients.delete(res); });
+      return;
+    }
 
     if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Methods': 'GET,POST,PATCH,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type' }); return res.end(); }
     if (url.pathname === '/api/menu' && req.method === 'GET') return json(res, 200, menu);
@@ -96,6 +106,7 @@ const server = http.createServer(async (req, res) => {
           if (index < 0) return json(res, 404, { error: 'Order not found.' });
           orders[index] = { ...orders[index], status: body.status, updatedAt: new Date().toISOString() };
           saveOrders(orders);
+          notifyAdmin('order-updated', orders[index].id);
           return json(res, 200, orders[index]);
         } catch (error) { return json(res, 400, { error: error.message || 'Unable to update order.' }); }
       }
@@ -115,6 +126,7 @@ const server = http.createServer(async (req, res) => {
         const total = items.reduce((sum, item) => sum + item.total, 0);
         const order = { id: 'BB-' + crypto.randomBytes(12).toString('hex').toUpperCase(), items, customer, total, status: 'Order placed', createdAt: new Date().toISOString(), area: 'Business Bay, Dubai', paymentStatus: 'Demo order · pay at checkout integration' };
         const orders = readOrders(); orders.unshift(order); saveOrders(orders);
+        notifyAdmin('order-created', order.id);
         return json(res, 201, order);
       } catch (error) { return json(res, 400, { error: error.message || 'Unable to place order.' }); }
     }
