@@ -4,6 +4,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const root = path.join(__dirname, 'public');
 const ordersFile = path.join(__dirname, 'data', 'orders.json');
+try { for (const line of fs.readFileSync(path.join(__dirname, '.env'), 'utf8').split(/\r?\n/)) { const match = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/); if (match && process.env[match[1]] === undefined) process.env[match[1]] = match[2].replace(/^(['"])(.*)\1$/, '$2'); } } catch { /* .env is optional; use the process environment in deployment. */ }
 const menu = [
   { id: 1, name: 'Miso salmon bowl', brand: 'Green Table', category: 'Balanced', price: 2600, desc: 'Ginger rice · greens · sesame', image: 'photo-1512621776951-a57141f2eefd' },
   { id: 2, name: 'Smash burger', brand: 'Stack House', category: 'Comfort', price: 3400, desc: 'Double patty · cheddar · house sauce', image: 'photo-1568901346375-23c9450c58cd' },
@@ -12,16 +13,37 @@ const menu = [
   { id: 5, name: 'Margherita pizza', brand: 'Dough Club', category: 'Italian', price: 3200, desc: 'San Marzano tomato · fresh basil', image: 'photo-1579751626657-72bc17010498' },
   { id: 6, name: 'Pistachio cheesecake', brand: 'Soft Serve', category: 'Dessert', price: 1800, desc: 'Creamy · toasted pistachio', image: 'photo-1578985545062-69928b1d9587' }
 ];
+const orderStatuses = ['Order placed', 'Order confirmed', 'Preparing your food', 'Ready for dispatch', 'Out for delivery', 'Delivered', 'Cancelled'];
 const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8' };
 function json(res, status, payload) { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(payload)); }
 function readOrders() { try { return JSON.parse(fs.readFileSync(ordersFile, 'utf8')); } catch { return []; } }
+function saveOrders(orders) { fs.mkdirSync(path.dirname(ordersFile), { recursive: true }); fs.writeFileSync(ordersFile, JSON.stringify(orders, null, 2)); }
+function adminAuthorized(req) { const expected = process.env.ADMIN_KEY || ''; const provided = req.headers['x-admin-key'] || ''; if (!expected || typeof provided !== 'string') return false; const a = Buffer.from(expected), b = Buffer.from(provided); return a.length === b.length && crypto.timingSafeEqual(a, b); }
 function readBody(req) { return new Promise((resolve, reject) => { let body = ''; req.on('data', chunk => { body += chunk; if (body.length > 100_000) reject(new Error('Request too large.')); }); req.on('end', () => { try { resolve(JSON.parse(body || '{}')); } catch { reject(new Error('Invalid JSON request.')); } }); req.on('error', reject); }); }
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname.startsWith('/api/')) {
     res.setHeader('Access-Control-Allow-Origin', '*');
-    if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type' }); return res.end(); }
+    if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Methods': 'GET,POST,PATCH,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, X-Admin-Key' }); return res.end(); }
     if (url.pathname === '/api/menu' && req.method === 'GET') return json(res, 200, menu);
+    if (url.pathname.startsWith('/api/admin/')) {
+      if (!process.env.ADMIN_KEY) return json(res, 503, { error: 'Admin access is not configured. Set ADMIN_KEY and restart the server.' });
+      if (!adminAuthorized(req)) return json(res, 401, { error: 'Admin key is incorrect.' });
+      if (url.pathname === '/api/admin/orders' && req.method === 'GET') return json(res, 200, { orders: readOrders(), statuses: orderStatuses });
+      const adminOrderMatch = url.pathname.match(/^\/api\/admin\/orders\/([A-Za-z0-9-]+)$/);
+      if (adminOrderMatch && req.method === 'PATCH') {
+        try {
+          const body = await readBody(req);
+          if (!orderStatuses.includes(body.status)) return json(res, 400, { error: 'Unknown order status.' });
+          const orders = readOrders(), index = orders.findIndex(order => order.id === adminOrderMatch[1]);
+          if (index < 0) return json(res, 404, { error: 'Order not found.' });
+          orders[index] = { ...orders[index], status: body.status, updatedAt: new Date().toISOString() };
+          saveOrders(orders);
+          return json(res, 200, orders[index]);
+        } catch (error) { return json(res, 400, { error: error.message || 'Unable to update order.' }); }
+      }
+      return json(res, 404, { error: 'Admin endpoint not found.' });
+    }
     if (url.pathname === '/api/order' && req.method === 'POST') {
       try {
         const body = await readBody(req);
@@ -29,7 +51,7 @@ const server = http.createServer(async (req, res) => {
         const items = body.items.map(line => { const product = menu.find(item => item.id === Number(line.id)); const qty = Number(line.qty); if (!product || !Number.isInteger(qty) || qty < 1 || qty > 20) throw new Error('One of those items is unavailable. Please refresh your bag.'); return { id: product.id, name: product.name, brand: product.brand, qty, unitPrice: product.price, total: product.price * qty }; });
         const total = items.reduce((sum, item) => sum + item.total, 0);
         const order = { id: 'BB-' + crypto.randomBytes(3).toString('hex').toUpperCase(), items, total, status: 'Order placed', createdAt: new Date().toISOString(), area: 'Business Bay, Dubai', paymentStatus: 'Demo order · pay at checkout integration' };
-        const orders = readOrders(); orders.unshift(order); fs.mkdirSync(path.dirname(ordersFile), { recursive: true }); fs.writeFileSync(ordersFile, JSON.stringify(orders, null, 2));
+        const orders = readOrders(); orders.unshift(order); saveOrders(orders);
         return json(res, 201, order);
       } catch (error) { return json(res, 400, { error: error.message || 'Unable to place order.' }); }
     }
@@ -39,7 +61,7 @@ const server = http.createServer(async (req, res) => {
   }
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); return res.end('Method not allowed'); }
   let pathname; try { pathname = decodeURIComponent(url.pathname); } catch { res.writeHead(400); return res.end('Bad request'); }
-  const relative = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+  const relative = pathname === '/' ? 'index.html' : pathname === '/admin' ? 'admin.html' : pathname.startsWith('/track/') ? 'track.html' : pathname.replace(/^\/+/, '');
   const file = path.resolve(root, relative);
   if (file !== root && !file.startsWith(root + path.sep)) { res.writeHead(403); return res.end('Forbidden'); }
   fs.readFile(file, (err, data) => { if (err) { res.writeHead(404); return res.end('Not found'); } res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream' }); if (req.method === 'HEAD') return res.end(); res.end(data); });
