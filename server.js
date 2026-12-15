@@ -4,6 +4,8 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const root = path.join(__dirname, 'public');
 const ordersFile = path.join(__dirname, 'data', 'orders.json');
+const subscriptionsFile = path.join(__dirname, 'data', 'subscriptions.json');
+const mealAdjustmentsFile = path.join(__dirname, 'data', 'meal-adjustments.json');
 const menu = [
   { id: 1, name: 'Miso salmon bowl', brand: 'Green Table', category: 'Balanced', price: 2600, desc: 'Ginger rice · greens · sesame', image: 'photo-1512621776951-a57141f2eefd' },
   { id: 2, name: 'Smash burger', brand: 'Stack House', category: 'Comfort', price: 3400, desc: 'Double patty · cheddar · house sauce', image: 'photo-1568901346375-23c9450c58cd' },
@@ -13,10 +15,16 @@ const menu = [
   { id: 6, name: 'Pistachio cheesecake', brand: 'Soft Serve', category: 'Dessert', price: 1800, desc: 'Creamy · toasted pistachio', image: 'photo-1578985545062-69928b1d9587' }
 ];
 const orderStatuses = ['Order placed', 'Order confirmed', 'Preparing your food', 'Ready for dispatch', 'Out for delivery', 'Delivered', 'Cancelled'];
+const mealPrices = { breakfast: 1200, lunch: 1500, dinner: 1800 };
 const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8' };
 function json(res, status, payload) { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(payload)); }
 function readOrders() { try { return JSON.parse(fs.readFileSync(ordersFile, 'utf8')); } catch { return []; } }
 function saveOrders(orders) { fs.mkdirSync(path.dirname(ordersFile), { recursive: true }); fs.writeFileSync(ordersFile, JSON.stringify(orders, null, 2)); }
+function readJson(file, fallback) { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; } }
+function writeJson(file, value) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(value, null, 2)); }
+function currentDubaiDate() { return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dubai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()); }
+function addDays(dateKey, count) { const d = new Date(`${dateKey}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + count); return d.toISOString().slice(0, 10); }
+function isMealCutoffPassed(dateKey) { const [year, month, day] = dateKey.split('-').map(Number); const cutoffUtc = Date.UTC(year, month - 1, day - 1, 18, 0); return Date.now() >= cutoffUtc; }
 function readBody(req) { return new Promise((resolve, reject) => { let body = ''; req.on('data', chunk => { body += chunk; if (body.length > 100_000) reject(new Error('Request too large.')); }); req.on('end', () => { try { resolve(JSON.parse(body || '{}')); } catch { reject(new Error('Invalid JSON request.')); } }); req.on('error', reject); }); }
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
@@ -24,6 +32,59 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Methods': 'GET,POST,PATCH,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type' }); return res.end(); }
     if (url.pathname === '/api/menu' && req.method === 'GET') return json(res, 200, menu);
+    if (url.pathname.startsWith('/api/subscriptions')) {
+      const customerId = req.headers['x-customer-id'];
+      if (typeof customerId !== 'string' || !/^[A-Za-z0-9_-]{12,80}$/.test(customerId)) return json(res, 400, { error: 'Customer session is missing. Refresh the page and try again.' });
+      const subscriptions = readJson(subscriptionsFile, []);
+      if (url.pathname === '/api/subscriptions/current' && req.method === 'GET') {
+        let plan = subscriptions.find(item => item.customerId === customerId && item.status === 'ACTIVE');
+        if (plan && plan.endDate < currentDubaiDate()) { plan.status = 'EXPIRED'; writeJson(subscriptionsFile, subscriptions); plan = null; }
+        const allAdjustments = readJson(mealAdjustmentsFile, []).filter(item => item.customerId === customerId);
+        if (!plan) return json(res, 200, { plan: null, adjustments: allAdjustments });
+        const adjustments = allAdjustments.filter(item => item.planId === plan.id);
+        const reduction = adjustments.reduce((sum, item) => sum + item.amountFils, 0);
+        return json(res, 200, { plan, adjustments, estimateFils: Math.max(0, plan.scheduledTotalFils - reduction), billReductionFils: reduction });
+      }
+      if (url.pathname === '/api/subscriptions/current' && req.method === 'POST') {
+        try {
+          const body = await readBody(req), meals = Array.isArray(body.meals) ? [...new Set(body.meals)] : [], weekdays = Array.isArray(body.weekdays) ? [...new Set(body.weekdays.map(Number))] : [];
+          if (!meals.length || meals.some(slot => !Object.hasOwn(mealPrices, slot))) return json(res, 400, { error: 'Choose at least one valid meal time.' });
+          if (!weekdays.length || weekdays.some(day => !Number.isInteger(day) || day < 0 || day > 6)) return json(res, 400, { error: 'Choose at least one day of the week.' });
+          for (const item of subscriptions) if (item.customerId === customerId && item.status === 'ACTIVE' && item.endDate < currentDubaiDate()) item.status = 'EXPIRED';
+          if (subscriptions.some(item => item.customerId === customerId && item.status === 'ACTIVE')) return json(res, 409, { error: 'You already have an active meal plan.' });
+          const startDate = addDays(currentDubaiDate(), 1), mealsList = [];
+          for (let i = 0; i < 30; i++) { const date = addDays(startDate, i), day = new Date(`${date}T00:00:00Z`).getUTCDay(); if (weekdays.includes(day)) for (const slot of meals) mealsList.push({ id: `${date}-${slot}`, date, slot, status: 'SCHEDULED', priceFils: mealPrices[slot] }); }
+          const plan = { id: crypto.randomUUID(), customerId, status: 'ACTIVE', meals, weekdays, startDate, endDate: addDays(startDate, 29), scheduledTotalFils: mealsList.reduce((sum, item) => sum + item.priceFils, 0), mealSchedule: mealsList, createdAt: new Date().toISOString(), billingMode: 'demo_estimate_only' };
+          subscriptions.unshift(plan); writeJson(subscriptionsFile, subscriptions);
+          return json(res, 201, { plan, adjustments: [], estimateFils: plan.scheduledTotalFils, billReductionFils: 0 });
+        } catch (error) { return json(res, 400, { error: error.message || 'Could not create this meal plan.' }); }
+      }
+      const mealAction = url.pathname.match(/^\/api\/subscriptions\/current\/meals\/(\d{4}-\d{2}-\d{2})\/(breakfast|lunch|dinner)\/(skip|undo)$/);
+      if (mealAction && req.method === 'POST') {
+        const [, date, slot, action] = mealAction;
+        if (isMealCutoffPassed(date)) return json(res, 409, { error: 'The 10 pm Dubai time cutoff has passed for this meal.' });
+        const planIndex = subscriptions.findIndex(item => item.customerId === customerId && item.status === 'ACTIVE');
+        if (planIndex < 0) return json(res, 404, { error: 'No active meal plan was found.' });
+        const plan = subscriptions[planIndex], meal = plan.mealSchedule.find(item => item.date === date && item.slot === slot);
+        if (!meal) return json(res, 404, { error: 'No scheduled meal was found for that date.' });
+        const adjustments = readJson(mealAdjustmentsFile, []), key = `${plan.id}:${meal.id}`;
+        if (action === 'skip') {
+          if (meal.status !== 'SCHEDULED') return json(res, 409, { error: 'This meal is no longer scheduled.' });
+          meal.status = 'SKIPPED'; meal.updatedAt = new Date().toISOString();
+          const cycle = adjustments.filter(item => item.planId === plan.id && item.mealId === meal.id && item.type === 'BILL_REDUCTION').length + 1;
+          adjustments.push({ id: crypto.randomUUID(), idempotencyKey: `${key}:skip:${cycle}`, customerId, planId: plan.id, mealId: meal.id, date, slot, type: 'BILL_REDUCTION', amountFils: meal.priceFils, createdAt: new Date().toISOString() });
+        } else {
+          if (meal.status !== 'SKIPPED') return json(res, 409, { error: 'This meal is not skipped.' });
+          meal.status = 'SCHEDULED'; meal.updatedAt = new Date().toISOString();
+          const cycle = adjustments.filter(item => item.planId === plan.id && item.mealId === meal.id && item.type === 'REVERSE_BILL_REDUCTION').length + 1;
+          adjustments.push({ id: crypto.randomUUID(), idempotencyKey: `${key}:undo:${cycle}`, customerId, planId: plan.id, mealId: meal.id, date, slot, type: 'REVERSE_BILL_REDUCTION', amountFils: -meal.priceFils, createdAt: new Date().toISOString() });
+        }
+        subscriptions[planIndex] = plan; writeJson(subscriptionsFile, subscriptions); writeJson(mealAdjustmentsFile, adjustments);
+        const planAdjustments = adjustments.filter(item => item.planId === plan.id), reduction = planAdjustments.reduce((sum, item) => sum + item.amountFils, 0);
+        return json(res, 200, { plan, adjustments: planAdjustments, estimateFils: Math.max(0, plan.scheduledTotalFils - reduction), billReductionFils: reduction });
+      }
+      return json(res, 404, { error: 'Subscription endpoint not found.' });
+    }
     if (url.pathname.startsWith('/api/admin/')) {
       if (url.pathname === '/api/admin/orders' && req.method === 'GET') return json(res, 200, { orders: readOrders(), statuses: orderStatuses });
       const adminOrderMatch = url.pathname.match(/^\/api\/admin\/orders\/([A-Za-z0-9-]+)$/);

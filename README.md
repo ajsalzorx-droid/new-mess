@@ -1,29 +1,38 @@
 # Bay & Basil — local MVP
 
-Mobile-first cloud kitchen storefront for Business Bay, Dubai. This dependency-free Node.js app serves the public storefront, a protected kitchen order console, and customer order tracking.
+Mobile-first Dubai cloud kitchen demo. The app preserves storefront ordering and customer order tracking, and adds a server-backed meal calendar with an Asia/Dubai skip cutoff.
 
 ## Run locally
 
 - Node.js 18 or newer
-- `npm start` then open http://localhost:3000
-- Open the no-password kitchen console at http://localhost:3000/admin (local development only)
+- `npm start` and open http://localhost:3000
+- Admin order queue: http://localhost:3000/admin
 
-The local MVP opens the admin console without a password. The server listens on `127.0.0.1`; do not expose this development console to a public network.
+The admin console has no sign-in and the local server binds to `127.0.0.1`. Keep it on your development machine; add authentication before exposing it to a network.
 
-## Orders
-
-Customer checkout collects a name, phone number and Business Bay delivery address, then saves demo orders with those details to `data/orders.json`. Menu prices are integer fils and are recalculated by the server. The admin queue polls for new orders and groups line items by brand. Staff status changes appear on the customer tracking page at `/track/ORDER-ID`, which refreshes every six seconds. The UI does not claim live rider GPS.
+## Order and tracking API
 
 - `GET /api/menu` — demo menu
-- `POST /api/order` — validate and persist a demo order; body: `{ "items": [{ "id": 1, "qty": 2 }] }`
-- `GET /api/orders/:id` — public tracking data for a single order
-- `GET /api/admin/orders` — admin-key protected order queue
-- `PATCH /api/admin/orders/:id` — admin-key protected status change; body: `{ "status": "Preparing your food" }`
+- `POST /api/order` — validate and persist an order; body includes `items` and required `customer` fields (`name`, `phone`, `building`, `unit`, `area`)
+- `GET /api/orders/:id` — tracking state and limited delivery details
+- `GET /api/admin/orders` — local admin order queue
+- `PATCH /api/admin/orders/:id` — set order status; body `{ "status": "Preparing your food" }`
 
-Real-time updates use short polling in this MVP; move to WebSockets or a managed realtime service when deploying multiple instances.
+Order files are written to `data/orders.json`. The admin queue polls every eight seconds. Customer tracking polls every six seconds. Rider GPS is not simulated.
 
-## Demo limitations
+## Meal plan API
 
-Menu items and orders are demo data. The meal planner stores selections in browser local storage and shows an indicative price; it is not yet a server-backed subscription or billing system. No online payment is collected. Before accepting real customer orders, replace the local JSON store with MongoDB transactions, add account-based role authorization, implement payment/webhook integration, validate delivery addresses and zones, and add monitoring, backups, rate limiting and production secret management. The admin panel has no sign-in in this local MVP and must not be exposed publicly without adding authentication and role authorization.
+Customer requests use the `X-Customer-Id` header. The browser creates a local identifier for this demo; it is not authentication.
 
-PWA app shell files are included. Installability requires a secure origin (HTTPS or localhost).
+- `GET /api/subscriptions/current` — current 30-day plan and bill adjustments
+- `POST /api/subscriptions/current` — create a plan with `meals` (`breakfast`, `lunch`, `dinner`) and `weekdays` (`0` to `6`)
+- `POST /api/subscriptions/current/meals/:date/:slot/skip` — skip an individual scheduled meal
+- `POST /api/subscriptions/current/meals/:date/:slot/undo` — restore a skipped meal
+
+The backend calculates the default previous-day 10 pm cutoff in Asia/Dubai and rejects late changes. Meal prices are stored in integer fils. Skips append bill-reduction ledger records and update the estimated plan amount. Data is stored in `data/subscriptions.json` and `data/meal-adjustments.json`.
+
+## Current limits
+
+Plans and billing totals are demo estimates. Payment collection, prepaid wallet balances, actual wallet credits, secure accounts, MongoDB transactions, pause/resume, meal swaps, corporate/group ordering, kitchen production, inventory, delivery-slot capacity, real-time sockets, push/SMS/WhatsApp notifications, loyalty, AI recommendations, nutrition data, and analytics are not integrated. Local JSON files do not provide multi-process transaction guarantees. Do not use this MVP for real payments or customer personal data until authentication, durable storage, access control, backups and operational integrations are added.
+
+Seed dishes are demo items. `.env.example` is a placeholder for future services. PWA installation requires HTTPS or localhost.
