@@ -44,15 +44,21 @@ const server = http.createServer(async (req, res) => {
       try {
         const body = await readBody(req);
         if (!Array.isArray(body.items) || !body.items.length) return json(res, 400, { error: 'Your basket is empty.' });
+        const raw = body.customer || {};
+        const clean = (value, max) => typeof value === 'string' ? value.trim().slice(0, max) : '';
+        const customer = { name: clean(raw.name, 80), phone: clean(raw.phone, 24), building: clean(raw.building, 100), unit: clean(raw.unit, 50), floor: clean(raw.floor, 30), instructions: clean(raw.instructions, 240) };
+        if (!customer.name || !customer.phone || !customer.building || !customer.unit) return json(res, 400, { error: 'Please provide your name, phone, building and apartment or office number.' });
+        if (!/^[+()0-9\s-]{7,24}$/.test(customer.phone)) return json(res, 400, { error: 'Please enter a valid phone number.' });
+        if (raw.area !== 'Business Bay') return json(res, 400, { error: 'We currently deliver only within Business Bay, Dubai.' });
         const items = body.items.map(line => { const product = menu.find(item => item.id === Number(line.id)); const qty = Number(line.qty); if (!product || !Number.isInteger(qty) || qty < 1 || qty > 20) throw new Error('One of those items is unavailable. Please refresh your bag.'); return { id: product.id, name: product.name, brand: product.brand, qty, unitPrice: product.price, total: product.price * qty }; });
         const total = items.reduce((sum, item) => sum + item.total, 0);
-        const order = { id: 'BB-' + crypto.randomBytes(3).toString('hex').toUpperCase(), items, total, status: 'Order placed', createdAt: new Date().toISOString(), area: 'Business Bay, Dubai', paymentStatus: 'Demo order · pay at checkout integration' };
+        const order = { id: 'BB-' + crypto.randomBytes(12).toString('hex').toUpperCase(), items, customer, total, status: 'Order placed', createdAt: new Date().toISOString(), area: 'Business Bay, Dubai', paymentStatus: 'Demo order · pay at checkout integration' };
         const orders = readOrders(); orders.unshift(order); saveOrders(orders);
         return json(res, 201, order);
       } catch (error) { return json(res, 400, { error: error.message || 'Unable to place order.' }); }
     }
     const orderMatch = url.pathname.match(/^\/api\/orders\/([A-Za-z0-9-]+)$/);
-    if (orderMatch && req.method === 'GET') { const order = readOrders().find(item => item.id === orderMatch[1]); return order ? json(res, 200, order) : json(res, 404, { error: 'Order not found.' }); }
+    if (orderMatch && req.method === 'GET') { const order = readOrders().find(item => item.id === orderMatch[1]); if (!order) return json(res, 404, { error: 'Order not found.' }); const { id, status, updatedAt, createdAt, items, total, area, paymentStatus, customer } = order; const publicCustomer = customer ? { name: customer.name, building: customer.building, unit: customer.unit, floor: customer.floor } : undefined; return json(res, 200, { id, status, updatedAt, createdAt, items, total, area, paymentStatus, customer: publicCustomer }); }
     return json(res, 404, { error: 'API endpoint not found.' });
   }
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); return res.end('Method not allowed'); }

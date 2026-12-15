@@ -12,7 +12,7 @@ The local MVP opens the admin console without a password. The server listens on 
 
 ## Orders
 
-Customer checkout saves demo orders to `data/orders.json`. Menu prices are integer fils and are recalculated by the server. The admin queue polls for new orders and groups line items by brand. Staff status changes appear on the customer tracking page at `/track/ORDER-ID`, which refreshes every six seconds. The UI does not claim live rider GPS.
+Customer checkout collects a name, phone number and Business Bay delivery address, then saves demo orders with those details to `data/orders.json`. Menu prices are integer fils and are recalculated by the server. The admin queue polls for new orders and groups line items by brand. Staff status changes appear on the customer tracking page at `/track/ORDER-ID`, which refreshes every six seconds. The UI does not claim live rider GPS.
 
 - `GET /api/menu` — demo menu
 - `POST /api/order` — validate and persist a demo order; body: `{ "items": [{ "id": 1, "qty": 2 }] }`
